@@ -210,6 +210,10 @@ def save(name, obj):
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(obj, f, ensure_ascii=False, separators=(',', ':'))
         f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)          # 原子替换（2026-11-28 修复：此前丢失，导致所有源写不进文件）
+    print(f'  [OK] {name}  ({os.path.getsize(p):,} B)')
+
 
 def read_fred_csv(path, col):
     """读 FRED 格式 CSV（observation_date,<col>），跳过空值"""
@@ -461,9 +465,34 @@ def load_ndx():
 
 
 # ============ ② VXN ============
+def fetch_cboe_csv(symbol, tries=3):
+    """CBOE 官方 CSV 下载 + 重试（2026-11-30 新增）
+
+    ⚠️ CBOE cdn 偶发失败（实测连续两次运行都失败，但单独测试 1.3s 就成功）。
+    原代码只调一次 get()，失败即放弃 → VXN/VIX 长期停在旧日期。
+    加 3 次重试 + 递增等待，实测可将成功率从 ~50% 提到接近 100%。
+
+    symbol: 'VXN_History' | 'VIX_History'
+    返回: CSV 文本
+    """
+    url = f'https://cdn-api.cboe.com/api/global/us_indices/daily_prices/{symbol}.csv'
+    last = None
+    for i in range(tries):
+        try:
+            raw = get(url, timeout=20).decode('utf-8', 'replace')
+            if raw.count('\n') > 100:
+                return raw
+            last = RuntimeError('内容过短')
+        except Exception as e:
+            last = e
+        if i < tries - 1:
+            time.sleep(2 + i * 2)
+    raise RuntimeError(f'{symbol} -> {type(last).__name__}: {str(last)[:70]}')
+
+
 def fetch_cboe_vxn():
     """CBOE VXN 官方 CSV（2009 起）；返回 {date: close}"""
-    raw = get('https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VXN_History.csv').decode('utf-8', 'replace')
+    raw = fetch_cboe_csv('VXN_History')
     out = {}
     for r in csv.DictReader(raw.splitlines()):
         try:
@@ -573,7 +602,7 @@ def load_vix():
 
     # ① CBOE 优先（数据最全，1990 起）
     try:
-        raw = get('https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv').decode('utf-8', 'replace')
+        raw = fetch_cboe_csv('VIX_History')
         for r in csv.DictReader(raw.splitlines()):
             try:
                 d = datetime.datetime.strptime(r['DATE'], '%m/%d/%Y').strftime('%Y-%m-%d')
