@@ -174,6 +174,8 @@
   .ratebar .rlab.cut{color:#15803d}
   .ratebar .rlab.fut{color:#b45309}
   .ratebar .rlab.rate{color:#6b7280}
+  .ratebar .rlab.tb10{color:#dc2626}
+  .ratebar .rlab.tb2{color:#2563eb}
   .ratebar .rinfo{color:var(--faint);font-size:11.5px}
   #mainChart{transition:none}
 
@@ -381,8 +383,10 @@
       <label class="rlab hike"><input type="checkbox" id="ckHike" checked> 加息</label>
       <label class="rlab cut"><input type="checkbox" id="ckCut" checked> 降息</label>
       <label class="rlab fut"><input type="checkbox" id="ckFut" checked> 12-09 预期</label>
-      <span class="rlbl" style="margin-left:10px">利率曲线</span>
-      <label class="rlab rate"><input type="checkbox" id="ckRate" checked> 显示</label>
+      <span class="rlbl" style="margin-left:10px">曲线</span>
+      <label class="rlab rate"><input type="checkbox" id="ckRate" checked> 联邦基金</label>
+      <label class="rlab tb10"><input type="checkbox" id="ck10y" checked> 10Y美债</label>
+      <label class="rlab tb2"><input type="checkbox" id="ck2y"> 2Y美债</label>
       <span style="flex:1"></span>
       <span class="rinfo" id="rateInfo"></span>
     </div>
@@ -1010,6 +1014,54 @@ function showIndexChart(){
     });
   }
 
+  /* ══ 美债收益率曲线（2026-12-03 新增）══
+     用户疑问「美债不是 5 点多吗」→ 政策利率 4% 与市场利率 5%+ 是两个指标
+     同用右侧副轴，不同颜色区分 */
+  const TB = (D.treasury && D.treasury.series) || {};
+  const show10 = document.getElementById('ck10y')?.checked !== false;
+  const show2  = document.getElementById('ck2y')?.checked === true;
+
+  if((show10 || show2) && (TB.DGS10 || TB.DGS2)){
+    // 确保右侧有轴（若利率曲线未开则新建）
+    // ⚠️ 2026-12-03 修：原来用 indexOf('利率') 会误匹配「毛利率」「净利率」
+    //    改为精确匹配右轴名称
+    let tbAxis = opt.yAxis.findIndex(a=>a.name==='联邦基金利率 %' || a.name==='利率 %');
+    if(tbAxis < 0){
+      opt.yAxis.push({ type:'value', name:'利率 %', position:'right', scale:true,
+        min:0, max:6,
+        nameTextStyle:{fontSize:10.5,color:'#b45309'},
+        axisLabel:{fontSize:10.5,color:'#b45309',formatter:'{value}%'},
+        axisLine:{show:true,lineStyle:{color:'#f59e0b'}},
+        splitLine:{show:false} });
+      tbAxis = opt.yAxis.length-1;
+    }
+    // 月度数据按日期映射到主图时间轴
+    const toDaily = (rows) => {
+      if(!rows || !rows.length) return [];
+      const m = new Map();
+      rows.forEach(([dt,v])=>m.set(dt, v));
+      let last = null;
+      return rateDates.map(d=>{
+        if(m.has(d)) last = m.get(d);
+        return last;
+      });
+    };
+    window._tb10 = show10 && TB.DGS10 ? toDaily(TB.DGS10.rows) : null;
+    window._tb2  = show2  && TB.DGS2  ? toDaily(TB.DGS2.rows)  : null;
+    if(show10 && TB.DGS10){
+      opt.series.push({ name:'10年期美债', type:'line', data:window._tb10,
+        showSymbol:false, connectNulls:true, yAxisIndex:tbAxis, z:3,
+        lineStyle:{width:1.8,color:'#dc2626'},
+        itemStyle:{color:'#dc2626'} });
+    }
+    if(show2 && TB.DGS2){
+      opt.series.push({ name:'2年期美债', type:'line', data:window._tb2,
+        showSymbol:false, connectNulls:true, yAxisIndex:tbAxis, z:3,
+        lineStyle:{width:1.5,color:'#2563eb',type:'dotted'},
+        itemStyle:{color:'#2563eb'} });
+    }
+  }
+
   /* 悬停：一次性列出**所有已选**数据（缺值显示 —） */
   const idxOfDate=new Map(D.indicators.dates.map((d,i)=>[d,i]));
   opt.tooltip.formatter=function(ps){
@@ -1029,6 +1081,19 @@ function showIndexChart(){
     if(window._rateArr && i>=0 && window._rateArr[i]!=null){
       out+='<br/><span style="color:#b45309">⬤ 联邦基金利率上限：<b>'
           +Number(window._rateArr[i]).toFixed(2)+'%</b></span>';
+    }
+    // 美债收益率（2026-12-03）
+    if(window._tb10 && i>=0 && window._tb10[i]!=null){
+      out+='<br/><span style="color:#dc2626">━ 10年期美债：<b>'+Number(window._tb10[i]).toFixed(2)+'%</b></span>';
+    }
+    if(window._tb2 && i>=0 && window._tb2[i]!=null){
+      out+='<br/><span style="color:#2563eb">┈ 2年期美债：<b>'+Number(window._tb2[i]).toFixed(2)+'%</b></span>';
+    }
+    // 期限利差
+    if(window._tb10 && window._tb2 && i>=0 && window._tb10[i]!=null && window._tb2[i]!=null){
+      const sp=window._tb10[i]-window._tb2[i];
+      out+='<br/><span style="color:#6b7280;font-size:12px">10Y-2Y 利差：<b>'+sp.toFixed(2)+'pp</b> '
+          +(sp<0?'（倒挂）':'（正常）')+'</span>';
     }
     const rEv=(RATE||[]).find(c=>{const ai=alignIdx(c.date); return ai===i;});
     if(rEv){
@@ -1051,7 +1116,8 @@ function showIndexChart(){
   renderSelBar();
 
   /* 利率勾选事件（2026-12-03）*/
-  [['ckHike','加息'],['ckCut','降息'],['ckFut','12-09预期'],['ckRate','利率曲线']].forEach(([id,nm])=>{
+  [['ckHike','加息'],['ckCut','降息'],['ckFut','12-09预期'],['ckRate','利率曲线'],
+   ['ck10y','10Y美债'],['ck2y','2Y美债']].forEach(([id,nm])=>{
     const el=document.getElementById(id);
     if(el && !el._bound){
       el._bound=true;
@@ -1068,6 +1134,8 @@ function showIndexChart(){
     if(showCut) vis.push('降息 '+cu);
     if(showFut) vis.push('12-09预期');
     if(showRate) vis.push('利率曲线');
+    if(show10) vis.push('10Y '+Number(D.treasury?.latest?.DGS10||0).toFixed(2)+'%');
+    if(show2)  vis.push('2Y '+Number(D.treasury?.latest?.DGS2||0).toFixed(2)+'%');
     _ri.textContent = vis.length ? ('显示：'+vis.join(' · ')) : '全部已隐藏';
   }
 }

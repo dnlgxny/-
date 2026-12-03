@@ -77,6 +77,7 @@ def build_html():
         'danjuan_now': load('danjuan_now.json'),
         'dividend': load('dividend.json'),
         'rate': (load('rate.json') if os.path.exists(os.path.join(DATA,'rate.json')) else {'changes':[]}),
+        'treasury': (load('treasury.json') if os.path.exists(os.path.join(DATA,'treasury.json')) else {'series':{}}),
         'weights': load('weights.json'),
         'indicators': load('indicators.json'),
         'holds': (load('holds.json') if os.path.exists(os.path.join(DATA, 'holds.json')) else {'items': []}),
