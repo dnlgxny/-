@@ -382,7 +382,7 @@
       <label class="rlab cut"><input type="checkbox" id="ckCut" checked> 降息</label>
       <label class="rlab fut"><input type="checkbox" id="ckFut" checked> 12-09 预期</label>
       <span class="rlbl" style="margin-left:10px">利率曲线</span>
-      <label class="rlab rate"><input type="checkbox" id="ckRate"> 显示</label>
+      <label class="rlab rate"><input type="checkbox" id="ckRate" checked> 显示</label>
       <span style="flex:1"></span>
       <span class="rinfo" id="rateInfo"></span>
     </div>
@@ -964,12 +964,15 @@ function showIndexChart(){
         return '<b>2026-12-09 FOMC</b><br/>市场预期：加息 25bp 概率 <b>95.9%</b><br/>50bp 4.1%｜降息约 0%';
       }} });
   }
-  // 利率曲线：阶梯线，用右侧新增副轴
+  // 利率曲线：阶梯线，用右侧新增副轴（2026-12-03 增强：加粗 + 末端标注当前值）
+  window._rateArr = null;   // 供 tooltip 使用
   if(showRate && RATE.length){
     const axes = opt.yAxis;
-    axes.push({ type:'value', name:'利率%', position:'right', scale:true,
-      nameTextStyle:{fontSize:10,color:'#9ca3af'},
-      axisLabel:{fontSize:10,color:'#9ca3af',formatter:'{value}%'},
+    axes.push({ type:'value', name:'联邦基金利率 %', position:'right', scale:true,
+      min:0, max:6,
+      nameTextStyle:{fontSize:10.5,color:'#b45309'},
+      axisLabel:{fontSize:10.5,color:'#b45309',formatter:'{value}%'},
+      axisLine:{show:true,lineStyle:{color:'#f59e0b'}},
       splitLine:{show:false} });
     const rateAxisIdx = axes.length-1;
     const arr=[]; let cur=RATE[0].from, ei=0;
@@ -977,10 +980,34 @@ function showIndexChart(){
       while(ei<RATE.length && RATE[ei].date<=rateDates[i]){ cur=RATE[ei].to; ei++; }
       arr.push(cur);
     }
+    window._rateArr = arr;
+    const curRate = arr.length ? arr[arr.length-1] : null;
+
     opt.series.push({ name:'联邦基金利率', type:'line', data:arr, step:'end',
       showSymbol:false, yAxisIndex:rateAxisIdx, z:2,
-      lineStyle:{width:1.6,color:'#f59e0b',type:'dashed'},
-      itemStyle:{color:'#f59e0b'} });
+      lineStyle:{width:2.2,color:'#f59e0b'},
+      itemStyle:{color:'#f59e0b'},
+      areaStyle:{color:'rgba(245,158,11,.07)'},
+      // 末端标注当前利率
+      markPoint: curRate!=null ? {
+        symbol:'roundRect', symbolSize:[62,20], symbolOffset:[34,-14],
+        itemStyle:{color:'#f59e0b'},
+        label:{color:'#fff',fontSize:11,fontWeight:'bold',
+               formatter:'当前 '+curRate.toFixed(2)+'%'},
+        data:[{coord:[rateDates[rateDates.length-1], curRate]}]
+      } : null,
+      // 关键水平参考线：4%（当前区间上沿）与 5%（历史高位）
+      // 2026-12-03 修：标签移到左侧，避免与右轴「当前 x%」标注重叠
+      markLine:{ silent:true, symbol:'none',
+        label:{fontSize:9.5,color:'#b45309',position:'insideStartTop',
+               formatter:'{b}'},
+        lineStyle:{color:'#f59e0b',type:'dotted',width:1,opacity:.5},
+        data:[
+          {yAxis:4, name:'4.00%'},
+          {yAxis:5, name:'5.00%'}
+        ]
+      }
+    });
   }
 
   /* 悬停：一次性列出**所有已选**数据（缺值显示 —） */
@@ -998,6 +1025,17 @@ function showIndexChart(){
     const seg=D.indicators.segments.find(s=>d0>=s.peakDate&&d0<=s.troughDate);
     if(seg) out+='<span style="color:'+LV_COLOR[seg.level]+'">■ '+LV_NAME[seg.level]+'：'+
       seg.peakDate+' → '+seg.troughDate+'（'+(seg.depth*100).toFixed(1)+'%）</span>';
+    // 利率（2026-12-03）
+    if(window._rateArr && i>=0 && window._rateArr[i]!=null){
+      out+='<br/><span style="color:#b45309">⬤ 联邦基金利率上限：<b>'
+          +Number(window._rateArr[i]).toFixed(2)+'%</b></span>';
+    }
+    const rEv=(RATE||[]).find(c=>{const ai=alignIdx(c.date); return ai===i;});
+    if(rEv){
+      out+='<br/>'+(rEv.type==='hike'
+        ?'<span style="color:#dc2626">▲ 加息 '+rEv.from+'% → '+rEv.to+'%</span>'
+        :'<span style="color:#15803d">▼ 降息 '+rEv.from+'% → '+rEv.to+'%</span>');
+    }
     return out;
   };
   chart.setOption(opt,true);
