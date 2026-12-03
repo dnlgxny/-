@@ -162,6 +162,21 @@
   .ntag{background:#f1f5f9;color:#475569;padding:1px 7px;border-radius:4px}
   .nitem .nlink{color:var(--info);text-decoration:none;margin-left:auto}
   .nitem .nlink:hover{text-decoration:underline}
+  /* ── 利率标记栏（2026-12-03）── */
+  .ratebar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;margin:8px 0 4px;
+    background:#f8fafc;border:1px solid var(--line);border-radius:8px;font-size:12.5px}
+  .ratebar .rlbl{color:var(--faint);font-weight:600;font-size:12px}
+  .ratebar .rlab{display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none;
+    padding:3px 9px;border-radius:5px;background:#fff;border:1px solid var(--line);transition:.15s}
+  .ratebar .rlab:hover{background:#f1f5f9}
+  .ratebar .rlab input{width:14px;height:14px;cursor:pointer;margin:0}
+  .ratebar .rlab.hike{color:#b91c1c}
+  .ratebar .rlab.cut{color:#15803d}
+  .ratebar .rlab.fut{color:#b45309}
+  .ratebar .rlab.rate{color:#6b7280}
+  .ratebar .rinfo{color:var(--faint);font-size:11.5px}
+  #mainChart{transition:none}
+
   /* ── 宏观新闻研究 ── */
   .mksnap{display:flex;flex-wrap:wrap;gap:10px;background:#fff;border:1px solid var(--line);
     border-radius:9px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;overflow-x:auto}
@@ -361,6 +376,16 @@
       <button class="btn-full" id="btnFull" onclick="toggleFull()" title="全屏看图（手机推荐）">⛶ 全屏</button>
     </div>
     <div id="mainChart"></div>
+    <div class="ratebar" id="rateBar">
+      <span class="rlbl">利率标记</span>
+      <label class="rlab hike"><input type="checkbox" id="ckHike" checked> 加息</label>
+      <label class="rlab cut"><input type="checkbox" id="ckCut" checked> 降息</label>
+      <label class="rlab fut"><input type="checkbox" id="ckFut" checked> 12-09 预期</label>
+      <span class="rlbl" style="margin-left:10px">利率曲线</span>
+      <label class="rlab rate"><input type="checkbox" id="ckRate"> 显示</label>
+      <span style="flex:1"></span>
+      <span class="rinfo" id="rateInfo"></span>
+    </div>
     <div class="legend" id="chartLegend"></div>
     <div class="selbar" id="selBar"></div>
   </div>
@@ -878,6 +903,86 @@ function showIndexChart(){
       data:D.indicators.close,lineStyle:{width:1.6,color:'#1d4ed8'}});
   }
 
+  /* ══ 利率标记（2026-12-03 新增）══
+     加息/降息用散点标在纳指线上；可选叠加利率曲线（右侧副轴） */
+  const RATE = (D.rate && D.rate.changes) || [];
+  const rateDates = D.indicators.dates;
+  const dateIdx = new Map(rateDates.map((d,i)=>[d,i]));
+  const closeOf = idx => D.indicators.close[idx];
+
+  // 对齐到最近交易日（>= 决议日）
+  function alignIdx(d){
+    // 二分找第一个 >= d
+    let lo=0, hi=rateDates.length-1, ans=-1;
+    while(lo<=hi){
+      const mid=(lo+hi)>>1;
+      if(rateDates[mid]>=d){ ans=mid; hi=mid-1; } else { lo=mid+1; }
+    }
+    return ans;
+  }
+
+  const hikeData=[], cutData=[];
+  RATE.forEach(c=>{
+    const i=alignIdx(c.date);
+    if(i<0) return;
+    const pt={ value:[rateDates[i], closeOf(i)], rate:c, itemStyle:{
+      color: c.type==='hike' ? '#dc2626' : '#15803d' } };
+    (c.type==='hike'? hikeData : cutData).push(pt);
+  });
+
+  const showHike = document.getElementById('ckHike')?.checked !== false;
+  const showCut  = document.getElementById('ckCut')?.checked  !== false;
+  const showFut  = document.getElementById('ckFut')?.checked  !== false;
+  const showRate = document.getElementById('ckRate')?.checked === true;
+
+  if(showHike && hikeData.length){
+    opt.series.push({ name:'加息', type:'scatter', data:hikeData, symbol:'triangle',
+      symbolSize:11, symbolOffset:[0,'-10%'], z:10,
+      itemStyle:{color:'#dc2626',borderColor:'#fff',borderWidth:1.2},
+      tooltip:{formatter:function(p){
+        const c=p.data.rate;
+        return '<b>'+c.date+' 加息</b><br/>'+c.from+'% → '+c.to+'%（'+(c.delta*100).toFixed(0)+'bp）';
+      }} });
+  }
+  if(showCut && cutData.length){
+    opt.series.push({ name:'降息', type:'scatter', data:cutData, symbol:'triangle',
+      symbolRotate:180, symbolSize:11, symbolOffset:[0,'12%'], z:10,
+      itemStyle:{color:'#15803d',borderColor:'#fff',borderWidth:1.2},
+      tooltip:{formatter:function(p){
+        const c=p.data.rate;
+        return '<b>'+c.date+' 降息</b><br/>'+c.from+'% → '+c.to+'%（'+(c.delta*100).toFixed(0)+'bp）';
+      }} });
+  }
+  // 12-09 FOMC 预期（已知未来事件）
+  if(showFut){
+    const lastI=rateDates.length-1;
+    opt.series.push({ name:'12-09预期', type:'scatter',
+      data:[{ value:[rateDates[lastI], closeOf(lastI)] }], symbol:'diamond',
+      symbolSize:14, z:11,
+      itemStyle:{color:'#f59e0b',borderColor:'#fff',borderWidth:1.5},
+      tooltip:{formatter:function(){
+        return '<b>2026-12-09 FOMC</b><br/>市场预期：加息 25bp 概率 <b>95.9%</b><br/>50bp 4.1%｜降息约 0%';
+      }} });
+  }
+  // 利率曲线：阶梯线，用右侧新增副轴
+  if(showRate && RATE.length){
+    const axes = opt.yAxis;
+    axes.push({ type:'value', name:'利率%', position:'right', scale:true,
+      nameTextStyle:{fontSize:10,color:'#9ca3af'},
+      axisLabel:{fontSize:10,color:'#9ca3af',formatter:'{value}%'},
+      splitLine:{show:false} });
+    const rateAxisIdx = axes.length-1;
+    const arr=[]; let cur=RATE[0].from, ei=0;
+    for(let i=0;i<rateDates.length;i++){
+      while(ei<RATE.length && RATE[ei].date<=rateDates[i]){ cur=RATE[ei].to; ei++; }
+      arr.push(cur);
+    }
+    opt.series.push({ name:'联邦基金利率', type:'line', data:arr, step:'end',
+      showSymbol:false, yAxisIndex:rateAxisIdx, z:2,
+      lineStyle:{width:1.6,color:'#f59e0b',type:'dashed'},
+      itemStyle:{color:'#f59e0b'} });
+  }
+
   /* 悬停：一次性列出**所有已选**数据（缺值显示 —） */
   const idxOfDate=new Map(D.indicators.dates.map((d,i)=>[d,i]));
   opt.tooltip.formatter=function(ps){
@@ -906,6 +1011,27 @@ function showIndexChart(){
     +'<span style="color:var(--faint)">D级(&lt;5%)不画｜回撤口径：峰→谷单段</span>';
   document.getElementById('chartLegend').innerHTML=lg;
   renderSelBar();
+
+  /* 利率勾选事件（2026-12-03）*/
+  [['ckHike','加息'],['ckCut','降息'],['ckFut','12-09预期'],['ckRate','利率曲线']].forEach(([id,nm])=>{
+    const el=document.getElementById(id);
+    if(el && !el._bound){
+      el._bound=true;
+      el.addEventListener('change', ()=>showIndexChart());
+    }
+  });
+  // 信息条
+  const _ri=document.getElementById('rateInfo');
+  if(_ri){
+    let hi=0,cu=0;
+    (RATE||[]).forEach(c=>{ if(c.type==='hike')hi++; else cu++; });
+    const vis=[];
+    if(showHike) vis.push('加息 '+hi);
+    if(showCut) vis.push('降息 '+cu);
+    if(showFut) vis.push('12-09预期');
+    if(showRate) vis.push('利率曲线');
+    _ri.textContent = vis.length ? ('显示：'+vis.join(' · ')) : '全部已隐藏';
+  }
 }
 
 /* ══════════ 指标详情图（第③层）══════════ */
