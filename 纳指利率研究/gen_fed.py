@@ -15,6 +15,8 @@ pk = max(IND['close']); dd = (cur/pk-1)*100
 def B(x): return f'{x:,.0f}'
 
 s1, s5, s20, s60 = ST['1'], ST['5'], ST['20'], ST['60']
+NH = s1['加息'].get('n', 0) if isinstance(s1.get('加息'), dict) else 0
+NC = s1['降息'].get('n', 0) if isinstance(s1.get('降息'), dict) else 0
 
 HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -95,9 +97,9 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 
 <h2>三、历史统计：加息后纳指到底怎么走</h2>
 <div class="card">
-<p>基于 {CH['range'][0]} 以来 <b>32 次利率变动</b>（21 次加息 / 11 次降息）对齐到最近交易日：</p>
+<p>基于 {CH['range'][0]} 以来 <b>{NH+NC} 次利率变动</b>（{NH} 次加息 / {NC} 次降息）对齐到最近交易日：</p>
 <table>
-<tr><th>窗口</th><th class="n">加息后（21 次）</th><th class="n">降息后（11 次）</th></tr>
+<tr><th>窗口</th><th class="n">加息后（{NH} 次）</th><th class="n">降息后（{NC} 次）</th></tr>
 <tr><td><b>1 个交易日</b></td>
 <td class="n">平均 {s1['加息']['avg']:+.2f}%｜上涨概率 {s1['加息']['win']:.0f}%</td>
 <td class="n">平均 {s1['降息']['avg']:+.2f}%｜上涨概率 {s1['降息']['win']:.0f}%</td></tr>
@@ -191,7 +193,7 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <b>⚠️ 我的判断（明确标注为主观）</b><br>
 从历史统计看，<b>12-09 加 25bp 对纳指 20-60 日的影响，历史上平均为正</b>（{s20['加息']['avg']:+.2f}% / {s60['加息']['avg']:+.2f}%）。
 <br>但这个样本<b>不能直接套用</b>，因为：
-① 样本量仅 21 次，统计效力有限；
+① 样本量仅 {NH} 次，统计效力有限；
 ② 当前是<b>连续第二次加息</b>（9-17 已加），历史上连续加息周期后段往往更痛；
 ③ 当前 10Y 已 4.94%，距 5.00% 仅 6bp，利率环境比历史样本更紧。
 <br><b>所以：历史统计说「不必恐慌」，当前环境说「谨慎」。两者都要看。</b>
@@ -205,7 +207,7 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 2026-11-05 时这个数字还只有 67%，三周内因两份通胀数据跳到 99%。<b>概率会变。</b></p>
 
 <h3>② 历史统计的样本偏差</h3>
-<p style="margin-bottom:0">21 次加息样本中，多数发生在<b>经济扩张期</b>（1994/1999/2004/2015-2018/2022-2023）。
+<p style="margin-bottom:0">{NH} 次加息样本中，多数发生在<b>经济扩张期</b>（1994/1999/2004/2015-2018/2022-2023）。
 这些时期纳指本来就在涨。<b>「加息后上涨」可能只是「经济好所以上涨」的镜像，不是加息的功劳。</b>
 真正的反例是 2022 年：加息 + 盈利下滑 → 纳指全年 −33%。</p>
 
