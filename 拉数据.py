@@ -36,6 +36,12 @@ os.makedirs(OUT, exist_ok=True)
 UA_FF = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
 
+# FRED 专用 UA（2026-12-17 实测）：FRED 会【按 User-Agent 屏蔽浏览器请求】。
+#   带 Mozilla/... 头 → 服务端挂起不返回，必超时（18～25s 无响应）
+#   不带 UA / curl-8.7.1 / 仅 Accept → 正常返回，约 11～13s
+# 故 FRED 一律用此非浏览器 UA，勿改用 UA_FF，否则宏观数据必然取不到。
+UA_FRED = 'curl/8.7.1'
+
 # 2002-10-09 = 互联网泡沫见底次日，设计稿 A1 规定的起点
 START = '2002-10-09'
 
@@ -232,43 +238,60 @@ def read_fred_csv(path, col):
 _FRED_DEAD = {'until': 0}
 _CNN_STATE = {'browser_only': False}   # CNN 418 永久反爬标记
 
-def fetch_fred_online(series_id, timeout=8):
+def fetch_fred_online(series_id, timeout=25, tries=2):
     """直连 FRED 取完整 CSV（GitHub Actions 云端可用；本机被封时返回 None）
     返回 [(date, value)] 或 None
 
     ── 2026-11-26 卡死修复 ──
     实测：本机 FRED 不是「连不上」而是「连接挂起」，单次超时需 30-39 秒。
     原逻辑跑 2 轮（直连 + 代理）× 30s = 最坏 78s，是「卡住」的头号原因。
-    修复：① 超时从 30s 降到 12s
-          ② 一轮内失败即判定 FRED 不可用，10 分钟内不再重试（_FRED_DEAD 缓存）
-          ③ 代理回退只在直连【快速失败】时尝试，避免双倍等待
+    修复：① 一轮内失败即判定 FRED 不可用，10 分钟内不再重试（_FRED_DEAD 缓存）
+          ② 代理回退只在直连【快速失败】时尝试，避免双倍等待
+
+    ── 2026-12-17 误判修复：UA 头 + 超时 8 → 25 + 每轮重试 1 次 ──
+    实测（2026-12-17 10:20～10:35，反复多次）：
+      ① 请求带浏览器 UA（UA_FF）→ 服务端【挂起不响应】，18～25s 必超时，
+         直连与代理表现一致；这正是「直连+代理均失败」的真实原因。
+      ② 不带 UA / UA=curl/8.7.1 / 只带 Accept=text/csv → 正常返回 269755 字节，
+         耗时 10.3～12.9 秒，多次复测 100% 成功。
+      ③ DNS/TCP/TLS 均 <1s，与网络、代理无关。
+    原 timeout=8 叠加「浏览器 UA」双重失效，且会触发 _FRED_DEAD 熔断，
+    连带 VXNCLS / VIXCLS 的 FRED 兜底一并失效。
+    故：① UA 改用非浏览器的 UA_FRED（关键修复）
+        ② timeout 8 → 25（覆盖实测 12.9s 并留余量）
+        ③ 每轮内加 1 次重试（tries=2），抵御偶发抖动
+    最坏耗时 2 个通道 × 2 次 × 25s，由 _FRED_DEAD 熔断兜底：
+    仅首次失败时等待，之后 10 分钟内直接返回 None，不会反复卡。
     """
     if time.time() < _FRED_DEAD['until']:
         return None
     url = f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}'
     for proxy in (None, 'http://127.0.0.1:7877'):
-        try:
-            h = {'User-Agent': UA_FF, 'Accept': 'text/csv'}
-            ctx = ssl.create_default_context()
-            handlers = [urllib.request.HTTPSHandler(context=ctx)]
-            handlers.append(urllib.request.ProxyHandler({'https': proxy, 'http': proxy} if proxy else {}))
-            op = urllib.request.build_opener(*handlers)
-            req = urllib.request.Request(url, headers=h)
-            with op.open(req, timeout=timeout) as r:
-                txt = r.read().decode('utf-8', 'replace')
-            if txt.startswith('observation_date') and txt.count('\n') > 100:
-                out = []
-                for line in txt.strip().split('\n')[1:]:
-                    p = line.split(',')
-                    if len(p) >= 2 and p[1].strip() not in ('', '.'):
-                        try:
-                            out.append([p[0], float(p[1])])
-                        except ValueError:
-                            pass
-                if out:
-                    return out
-        except Exception:
-            continue
+        for attempt in range(tries):
+            try:
+                h = {'User-Agent': UA_FRED, 'Accept': 'text/csv'}
+                ctx = ssl.create_default_context()
+                handlers = [urllib.request.HTTPSHandler(context=ctx)]
+                handlers.append(urllib.request.ProxyHandler({'https': proxy, 'http': proxy} if proxy else {}))
+                op = urllib.request.build_opener(*handlers)
+                req = urllib.request.Request(url, headers=h)
+                with op.open(req, timeout=timeout) as r:
+                    txt = r.read().decode('utf-8', 'replace')
+                if txt.startswith('observation_date') and txt.count('\n') > 100:
+                    out = []
+                    for line in txt.strip().split('\n')[1:]:
+                        p = line.split(',')
+                        if len(p) >= 2 and p[1].strip() not in ('', '.'):
+                            try:
+                                out.append([p[0], float(p[1])])
+                            except ValueError:
+                                pass
+                    if out:
+                        return out
+            except Exception:
+                pass
+            if attempt < tries - 1:
+                time.sleep(2 + attempt * 2)
     # 两轮都失败 → 标记 FRED 10 分钟内不可用，后续调用直接跳过（不再等超时）
     _FRED_DEAD['until'] = time.time() + 600
     print('     [FRED] 直连+代理均失败，10 分钟内跳过 FRED')
